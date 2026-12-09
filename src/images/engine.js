@@ -1,5 +1,5 @@
 import { InvertedIndex, unpackField } from '../search/inverted-index.js';
-import { parseQuery, tokenize, termFrequency } from '../search/tokenizer.js';
+import { parseQuery, tokenize, termFrequency, synonymVariants } from '../search/tokenizer.js';
 import { idf, normalizedTermWeight, bm25FromWeight, roundScore } from '../search/ranking.js';
 import { detectProperNameTerms, minWindowSpan, proximityFactor } from '../search/engine.js';
 
@@ -208,6 +208,13 @@ export class ImageEngine {
         variants.push({ term, weight: 1 });
         seenVariants.add(term);
       }
+      const synonymWeight = this.config.ranking?.images?.synonymWeight ?? this.config.ranking?.synonymWeight ?? 0.55;
+      for (const synonym of synonymVariants(term)) {
+        if (seenVariants.has(synonym)) continue;
+        if (!this.index.getPosting(synonym)) continue;
+        seenVariants.add(synonym);
+        variants.push({ term: synonym, weight: synonymWeight });
+      }
       const prefixEnabled = this.config.prefix?.enabled !== false
         && term.length >= (this.config.prefix?.minLength ?? 3);
       if (prefixEnabled && (termIndex === queryTerms.length - 1 || !exact)) {
@@ -365,6 +372,45 @@ export class ImageEngine {
         .some((token) => GENERIC_TOKENS.has(token) && !queryTermSet.has(token));
       if (genericHit) entry.score *= ranking.genericPenalty ?? 0.45;
       if (hasTinyRendition(image.imageUrl)) entry.score *= ranking.tinyPenalty ?? 0.7;
+    }
+
+    // Evidence tiers and minimum relevance: an image is directly evidenced
+    // by its own alt text or file name, weakly by nearby context, and only
+    // globally by page title/description/path. Page-global-only images are
+    // heavily penalized and dropped whenever any directly/nearly evidenced
+    // candidate exists — a dog photo on a cat page must not rank for "gato".
+    {
+      const termMatches = (tokens, term) => {
+        const synonyms = synonymVariants(term);
+        return tokens.some((token) => token === term
+          || synonyms.includes(token)
+          || (term.length >= 3 && token.startsWith(term) && token.length - term.length <= 3));
+      };
+      const tiers = new Map();
+      let anySupported = false;
+      for (const entry of ranked) {
+        const seqs = sequencesFor(entry.imageId);
+        const direct = queryTerms.filter((term) => termMatches(seqs.alt, term) || termMatches(seqs.image, term));
+        const near = direct.length === queryTerms.length
+          ? []
+          : queryTerms.filter((term) => !direct.includes(term) && termMatches(seqs.context, term));
+        const supported = direct.length > 0 || near.length > 0;
+        if (supported) anySupported = true;
+        tiers.set(entry.imageId, { direct, near, supported });
+      }
+      const kept = [];
+      for (const entry of ranked) {
+        const tier = tiers.get(entry.imageId);
+        if (!tier) continue;
+        if (!tier.supported) {
+          if (anySupported) continue;
+          entry.score *= ranking.pageOnlyPenalty ?? 0.25;
+        } else if (tier.direct.length === 0) {
+          entry.score *= ranking.nearOnlyPenalty ?? 0.6;
+        }
+        kept.push(entry);
+      }
+      ranked = kept;
     }
     ranked.sort((a, b2) => b2.score - a.score);
 

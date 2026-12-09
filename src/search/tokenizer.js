@@ -96,6 +96,51 @@ export function uniqueTerms(text, options) {
   return [...new Set(tokenize(text, options))];
 }
 
+// Curated true-synonym groups (normalized PT/EN forms). Used as weighted
+// query variants so a synonym match ranks below an exact match and never
+// satisfies the exact-match gates. Deliberately excludes near-neighbors
+// that are different concepts (gato is not cachorro).
+export const SYNONYM_GROUPS = [
+  ['gato', 'gatos', 'felino', 'felinos', 'cat', 'cats', 'feline', 'felines'],
+  ['cachorro', 'cachorros', 'cao', 'caes', 'dog', 'dogs', 'canino', 'canina'],
+  ['carro', 'carros', 'automovel', 'automoveis', 'veiculo', 'veiculos', 'car', 'cars', 'vehicle', 'vehicles'],
+  ['crianca', 'criancas', 'kid', 'kids', 'child', 'children'],
+  ['medico', 'medica', 'doutor', 'doutora', 'doctor', 'physician'],
+  ['praia', 'praias', 'beach', 'beaches'],
+  ['floresta', 'florestas', 'forest', 'forests'],
+  ['computador', 'computadores', 'computer', 'computers'],
+  ['celular', 'smartphone', 'telefone', 'phone', 'smartphones', 'phones'],
+  ['aviao', 'avioes', 'airplane', 'plane', 'aircraft'],
+  ['navio', 'navios', 'ship', 'boat', 'ships', 'boats'],
+  ['arvore', 'arvores', 'tree', 'trees'],
+  ['livro', 'livros', 'book', 'books'],
+  ['escola', 'escolas', 'school', 'schools'],
+  ['universidade', 'universidades', 'university', 'universities'],
+  ['governo', 'government'],
+  ['saude', 'health'],
+  ['doenca', 'doencas', 'disease', 'illness'],
+  ['cancer', 'câncer'],
+  ['fotografia', 'photo', 'photograph', 'fotografo'],
+  ['cidade', 'cidades', 'city', 'cities'],
+  ['rio', 'rios', 'river', 'rivers'],
+  ['montanha', 'montanhas', 'mountain', 'mountains']
+];
+
+const SYNONYM_INDEX = new Map();
+for (const group of SYNONYM_GROUPS) {
+  for (const word of group) {
+    const normalized = normalizeText(word);
+    if (!SYNONYM_INDEX.has(normalized)) SYNONYM_INDEX.set(normalized, []);
+    SYNONYM_INDEX.get(normalized).push(...group.map((w) => normalizeText(w)));
+  }
+}
+
+export function synonymVariants(term) {
+  const group = SYNONYM_INDEX.get(term);
+  if (!group) return [];
+  return [...new Set(group)].filter((variant) => variant !== term);
+}
+
 export function parseQuery(raw) {
   const input = String(raw ?? '').slice(0, 300);
   const phrases = [];

@@ -1,5 +1,5 @@
 import { InvertedIndex, unpackField } from './inverted-index.js';
-import { parseQuery, tokenize, termFrequency, makeSnippet, normalizeText, STOPWORDS } from './tokenizer.js';
+import { parseQuery, tokenize, termFrequency, makeSnippet, normalizeText, STOPWORDS, synonymVariants } from './tokenizer.js';
 import {
   idf,
   normalizedTermWeight,
@@ -294,6 +294,7 @@ export class SearchEngine {
     const scores = new Map();
     const matched = new Map();
     const matchedExact = new Map();
+    const evidence = new Map();
     const termInfo = [];
 
     for (let termIndex = 0; termIndex < queryTerms.length; termIndex += 1) {
@@ -305,6 +306,15 @@ export class SearchEngine {
       if (exact) {
         variants.push({ term, weight: 1 });
         seenVariants.add(term);
+      }
+
+      // True synonyms expand as lower-weight variants (query-time only).
+      const synonymWeight = this.config.ranking?.synonymWeight ?? 0.55;
+      for (const synonym of synonymVariants(term)) {
+        if (seenVariants.has(synonym)) continue;
+        if (!this.index.getPosting(synonym)) continue;
+        seenVariants.add(synonym);
+        variants.push({ term: synonym, weight: synonymWeight });
       }
 
       const prefixEnabled = this.config.prefix?.enabled !== false
@@ -345,6 +355,16 @@ export class SearchEngine {
 
           const contribution = idfValue * bm25FromWeight(weighted, k1) * variant.weight;
           scores.set(docId, (scores.get(docId) || 0) + contribution);
+
+          let docEvidence = evidence.get(docId);
+          if (!docEvidence) {
+            docEvidence = { title: 0, description: 0, body: 0, keywords: 0 };
+            evidence.set(docId, docEvidence);
+          }
+          docEvidence.title += titleTf;
+          docEvidence.description += descriptionTf;
+          docEvidence.body += bodyTf;
+          docEvidence.keywords += keywordTf;
 
           let docTerms = matched.get(docId);
           if (!docTerms) {
@@ -523,6 +543,29 @@ export class SearchEngine {
           if (!inMeta) entry.score *= shortBodyPenalty;
         }
       }
+      ranked.sort((a, b2) => b2.score - a.score || b2.coverage - a.coverage);
+    }
+
+    // Relevance floor: presence of a term only as an incidental body
+    // mention (no title/description/keyword match) is penalized; for
+    // single-term queries a lone body mention is dropped entirely.
+    // Preferring zero results over clearly incidental pages.
+    if (ranked.length > 0) {
+      const bodyOnlyPenalty = ranking.bodyOnlyPenalty ?? 0.6;
+      const kept = [];
+      for (const entry of ranked) {
+        const ev = evidence.get(entry.docId);
+        const hasMeta = ev && (ev.title > 0 || ev.description > 0 || ev.keywords > 0);
+        if (!hasMeta) {
+          // Lone mention in a long body is incidental; a lone mention in a
+          // short topical body (high density) is kept, penalized.
+          const bodyLength = this.index.getFieldLengths(entry.docId)[2] || 0;
+          if (queryTerms.length === 1 && ev && ev.body <= 1 && bodyLength >= 100) continue;
+          entry.score *= bodyOnlyPenalty;
+        }
+        kept.push(entry);
+      }
+      ranked = kept;
       ranked.sort((a, b2) => b2.score - a.score || b2.coverage - a.coverage);
     }
 

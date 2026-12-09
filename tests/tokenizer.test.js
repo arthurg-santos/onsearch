@@ -9,7 +9,8 @@ import {
   detectLanguage,
   extractKeywords,
   makeSnippet,
-  collapseWhitespace
+  collapseWhitespace,
+  synonymVariants
 } from '../src/search/tokenizer.js';
 
 test('normalizeText remove acentos e caixa', () => {
@@ -131,6 +132,15 @@ test('parseQuery aceita aspas tipográficas como frase', () => {
   const parsed = parseQuery('“taxa selic” hoje');
   assert.deepEqual(parsed.phrases, ['taxa selic']);
   assert.deepEqual(parsed.terms, ['hoje']);
+});
+
+test('synonymVariants expande sinônimos reais e não vizinhos distintos', () => {
+  assert.ok(synonymVariants('felino').includes('gato'));
+  assert.ok(synonymVariants('gato').includes('felino'));
+  assert.ok(synonymVariants('cat').includes('gato'));
+  assert.ok(!synonymVariants('gato').includes('cachorro'));
+  assert.ok(!synonymVariants('gato').includes('tartaruga'));
+  assert.deepEqual(synonymVariants('termoqualquerxyz'), []);
 });
 
 test('tokenize de asp.net contribui .net para casar consulta .NET', () => {

@@ -603,6 +603,129 @@ test('imagem: sem alt perde para imagem com alt equivalente', () => {
   assert.equal(result.results[0].imageUrl, 'https://b.test/foto.jpg');
 });
 
+test('site: menção única incidental no corpo não sustenta resultado', () => {
+  const docs = [
+    doc({
+      title: 'Animais domésticos: guia geral',
+      description: 'Guia de cuidados com animais de estimação.',
+      content: `${'texto corrido sobre tema variado e neutro para preencher. '.repeat(40)}mencionou gato uma vez só aqui no fim.`,
+      url: 'https://a.test/incidental', contentHash: 'inc1'
+    }),
+    doc({
+      title: 'Guia completo de gatos',
+      description: 'Tudo sobre gatos domésticos.',
+      content: 'gato gato gato. O gato doméstico dorme muito e o gato filhote brinca.',
+      url: 'https://a.test/gatos', contentHash: 'gatos1'
+    })
+  ];
+  const engine = makeEngine(docs);
+  const result = engine.search('gato');
+  assert.equal(result.total, 1);
+  assert.equal(result.results[0].url, 'https://a.test/gatos');
+});
+
+test('site: sinônimo encontra documento sem a palavra exata', () => {
+  const docs = [
+    doc({
+      title: 'Gatos domésticos',
+      description: 'Cuidados com gatos em apartamento.',
+      content: 'O gato doméstico dorme no sofá e o gato filhote brinca com novelos.',
+      url: 'https://a.test/gato-doc', contentHash: 'gd1'
+    }),
+    doc({
+      title: 'Cachorros dóceis',
+      description: 'Raças de cachorro para apartamentos.',
+      content: 'O cachorro passeia duas vezes ao dia com o tutor.',
+      url: 'https://a.test/caes', contentHash: 'caes1'
+    })
+  ];
+  const engine = makeEngine(docs);
+  const bySynonym = engine.search('felino');
+  assert.equal(bySynonym.results[0].url, 'https://a.test/gato-doc');
+  const direct = engine.search('gato');
+  assert.ok(!direct.results.some((item) => item.url === 'https://a.test/caes'));
+});
+
+test('imagem: consulta gato exclui cachorro, tartaruga e polvo de páginas relacionadas', () => {
+  const images = [
+    {
+      imageUrl: 'https://pets.test/fotos/gato-preto-dormindo.jpg',
+      pageUrl: 'https://pets.test/animais-domesticos',
+      alt: 'gato preto dormindo no sofá',
+      domain: 'pets.test',
+      indexedAt: now
+    },
+    {
+      imageUrl: 'https://pets.test/fotos/cachorro-brincando.jpg',
+      pageUrl: 'https://pets.test/animais-domesticos',
+      alt: 'cachorro brincando no parque',
+      pageTitle: 'Gatos e cachorros: convivência',
+      domain: 'pets.test',
+      indexedAt: now
+    },
+    {
+      imageUrl: 'https://pets.test/fotos/tartaruga-marinha.jpg',
+      pageUrl: 'https://pets.test/animais/gatos-e-tartarugas',
+      alt: 'tartaruga marinha nadando',
+      domain: 'pets.test',
+      indexedAt: now
+    },
+    {
+      imageUrl: 'https://pets.test/fotos/polvo.jpg',
+      pageUrl: 'https://pets.test/vida-marinha',
+      alt: 'polvo colorido',
+      pageDescription: 'artigo sobre gatos marinhos e outros animais',
+      domain: 'pets.test',
+      indexedAt: now
+    }
+  ];
+  const engine = new ImageEngine(config.search, images);
+  engine.buildFromImages();
+  const result = engine.search('gato');
+  assert.deepEqual(result.results.map((item) => item.imageUrl), ['https://pets.test/fotos/gato-preto-dormindo.jpg']);
+});
+
+test('imagem: sinônimo encontra imagem pelo alt', () => {
+  const images = [
+    {
+      imageUrl: 'https://a.test/siames.jpg',
+      pageUrl: 'https://a.test/felinos',
+      alt: 'gato siamês de olhos azuis',
+      domain: 'a.test',
+      indexedAt: now
+    },
+    {
+      imageUrl: 'https://a.test/rex.jpg',
+      pageUrl: 'https://a.test/caes',
+      alt: 'cachorro pastor alemão',
+      domain: 'a.test',
+      indexedAt: now
+    }
+  ];
+  const engine = new ImageEngine(config.search, images);
+  engine.buildFromImages();
+  const result = engine.search('felino');
+  assert.deepEqual(result.results.map((item) => item.imageUrl), ['https://a.test/siames.jpg']);
+});
+
+test('imagem: evidência só na página não é descartada sem alternativa direta', () => {
+  const images = [
+    {
+      imageUrl: 'https://a.test/retrato.jpg',
+      pageUrl: 'https://a.test/acervo',
+      alt: 'retrato em moldura antiga',
+      pageTitle: 'Gato siamês em retrato clássico',
+      domain: 'a.test',
+      indexedAt: now
+    }
+  ];
+  const engine = new ImageEngine(config.search, images);
+  engine.buildFromImages();
+  const result = engine.search('gato');
+  assert.equal(result.total, 1);
+  assert.equal(result.results[0].imageUrl, 'https://a.test/retrato.jpg');
+});
+
 test('estado de imagens pode ser salvo e recarregado', () => {
   const images = [{
     imageUrl: 'https://a.test/foo.jpg',
