@@ -1,0 +1,21 @@
+{
+  "server": {
+    "host": "127.0.0.1",
+    "port": 3000
+  },
+  "crawler": {
+    "seeds": [
+      "https://www.gov.br/",
+      "https://agenciabrasil.ebc.com.br/",
+      "https://developer.mozilla.org/",
+      "https://nodejs.org/docs/latest/api/"
+    ],
+    "maxDepth": 2,
+    "maxTotalPages": 80,
+    "maxPagesPerDomain": 10,
+    "concurrency": 4,
+    "perDomainConcurrency": 1,
+    "requestIntervalMs": 1500,
+    "timeoutMs": 15000
+  }
+}

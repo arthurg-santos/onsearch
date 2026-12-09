@@ -1,0 +1,104 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  normalizeText,
+  tokenize,
+  tokenizeWithOffsets,
+  termFrequency,
+  parseQuery,
+  detectLanguage,
+  extractKeywords,
+  makeSnippet,
+  collapseWhitespace
+} from '../src/search/tokenizer.js';
+
+test('normalizeText remove acentos e caixa', () => {
+  assert.equal(normalizeText('Programação AÇÃO Café'), 'programacao acao cafe');
+  assert.equal(normalizeText('Über Straße'), 'uber straße');
+  assert.equal(normalizeText(''), '');
+  assert.equal(normalizeText(null), '');
+});
+
+test('tokenize separa letras e números e preserva ordem', () => {
+  assert.deepEqual(tokenize('Node.js 20 e café'), ['node', 'js', '20', 'e', 'cafe']);
+  assert.deepEqual(tokenize('Ação, coração!'), ['acao', 'coracao']);
+  assert.deepEqual(tokenize('um dois três', { limit: 2 }), ['um', 'dois']);
+  assert.deepEqual(tokenize('o a de', { keepStopwords: false }), []);
+});
+
+test('tokenizeWithOffsets devolve posições no texto original', () => {
+  const text = 'Olá, mundo!';
+  const tokens = tokenizeWithOffsets(text);
+  assert.deepEqual(tokens.map((token) => token.normalized), ['ola', 'mundo']);
+  assert.equal(text.slice(tokens[0].start, tokens[0].start + tokens[0].raw.length), 'Olá');
+});
+
+test('termFrequency conta ocorrências normalizadas', () => {
+  const frequencies = termFrequency(tokenize('Café café CAFE'));
+  assert.equal(frequencies.get('cafe'), 3);
+  assert.equal(frequencies.size, 1);
+});
+
+test('parseQuery remove stopwords quando há termos significativos', () => {
+  const parsed = parseQuery('A programação de sistemas no Brasil');
+  assert.deepEqual(parsed.terms, ['programacao', 'sistemas', 'brasil']);
+  assert.deepEqual(parsed.phrases, []);
+  assert.equal(parsed.raw, 'A programação de sistemas no Brasil');
+});
+
+test('parseQuery mantém stopwords quando a consulta só tem stopwords', () => {
+  assert.deepEqual(parseQuery('a de o').terms, ['a', 'de', 'o']);
+});
+
+test('parseQuery extrai frases entre aspas e normaliza acentos', () => {
+  const parsed = parseQuery('"motor de busca" programação');
+  assert.deepEqual(parsed.phrases, ['motor de busca']);
+  assert.deepEqual(parsed.terms, ['programacao']);
+});
+
+test('parseQuery remove termos duplicados', () => {
+  const parsed = parseQuery(`${'x'.repeat(200)} busca busca`);
+  assert.deepEqual(parsed.terms.filter((term) => term === 'busca'), ['busca']);
+});
+
+test('parseQuery limita a entrada a 300 caracteres', () => {
+  const parsed = parseQuery('x'.repeat(400));
+  assert.equal(parsed.raw.length, 300);
+  assert.deepEqual(parsed.terms, []);
+});
+
+test('detectLanguage usa declaração e heurística', () => {
+  assert.equal(detectLanguage('texto', 'pt-BR'), 'pt');
+  assert.equal(detectLanguage('texto', 'en_US'), 'en');
+  assert.equal(detectLanguage('the and of to in is that for with this are from', ''), 'en');
+  assert.equal(detectLanguage('de da do que não uma para com dos das por são como', ''), 'pt');
+  assert.equal(detectLanguage('a b c', ''), null);
+});
+
+test('extractKeywords ignora stopwords, números e termos curtos', () => {
+  const keywords = extractKeywords('Programação programação de de 123 sistemas web', 5);
+  assert.ok(keywords.includes('programacao'));
+  assert.ok(keywords.includes('sistemas'));
+  assert.ok(!keywords.includes('de'));
+  assert.ok(!keywords.includes('123'));
+});
+
+test('makeSnippet encontra o termo sem acento e adiciona reticências', () => {
+  const content = `${'texto '.repeat(80)}A programação assíncrona é útil. ${'fim '.repeat(80)}`;
+  const snippet = makeSnippet({ content }, ['programacao'], 120);
+  assert.ok(snippet.includes('programação'));
+  assert.ok(snippet.startsWith('…'));
+  assert.ok(snippet.endsWith('…'));
+  assert.ok(snippet.length <= 125);
+});
+
+test('makeSnippet trunca conteúdo sem termo', () => {
+  const content = 'palavra '.repeat(100);
+  const snippet = makeSnippet({ content }, ['inexistente'], 50);
+  assert.ok(snippet.length <= 51);
+  assert.ok(snippet.endsWith('…'));
+});
+
+test('collapseWhitespace normaliza espaços', () => {
+  assert.equal(collapseWhitespace('  a \n\t b  '), 'a b');
+});

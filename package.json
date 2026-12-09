@@ -1,0 +1,38 @@
+{
+  "name": "onsearch",
+  "version": "1.0.0",
+  "description": "Motor de busca independente com crawler, índice invertido e pesquisa própria.",
+  "keywords": [
+    "search-engine",
+    "crawler",
+    "bm25",
+    "inverted-index",
+    "nodejs"
+  ],
+  "type": "module",
+  "private": false,
+  "license": "MIT",
+  "author": "arthurg-santos",
+  "repository": {
+    "type": "git",
+    "url": "git+ssh://git@github.com/arthurg-santos/onsearch.git"
+  },
+  "homepage": "https://github.com/arthurg-santos/onsearch",
+  "bugs": {
+    "url": "https://github.com/arthurg-santos/onsearch/issues"
+  },
+  "engines": {
+    "node": ">=20.11"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "crawler": "node src/cli/commands.js crawl",
+    "crawl:local": "node scripts/local-crawl.js",
+    "index:rebuild": "node src/cli/commands.js rebuild",
+    "stats": "node src/cli/commands.js stats",
+    "benchmark": "node scripts/benchmark.js",
+    "test": "node --test tests",
+    "test:watch": "node --test --watch tests"
+  }
+}

@@ -1,0 +1,12 @@
+node_modules/
+npm-debug.log*
+data/
+index/.write.lock
+index/*.corrupt-*
+*.tmp
+*.log
+.DS_Store
+Thumbs.db
+.env
+config/local.json
+coverage/

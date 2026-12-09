@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#FFFFFF">
+  <meta name="description" content="OnSearch é um motor de busca independente.">
+  <title>OnSearch</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/css/style.css">
+  <script type="module" src="/js/app.js"></script>
+</head>
+<body class="home">
+  <header class="masthead">
+    <div class="masthead-grid">
+      <h1 class="logo"><a id="brand" href="/" aria-label="OnSearch, página inicial">OnSearch</a></h1>
+
+      <form id="search-form" class="search-form" role="search" novalidate>
+        <div class="search-box">
+          <label class="sr-only" for="query">Pesquisar</label>
+          <input
+            id="query"
+            name="q"
+            type="search"
+            placeholder="Pesquisar"
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck="false"
+            enterkeyhint="search"
+          >
+          <button class="search-button" type="submit">Pesquisar</button>
+        </div>
+      </form>
+
+      <div class="mode-switch" role="group" aria-label="Tipo de resultado">
+        <button class="mode-button is-active" type="button" data-mode="sites" aria-pressed="true">Sites</button>
+        <button class="mode-button" type="button" data-mode="images" aria-pressed="false">Imagens</button>
+      </div>
+    </div>
+  </header>
+
+  <main id="conteudo" class="serp" hidden>
+    <p id="status-line" class="sr-only" role="status" aria-live="polite"></p>
+
+    <div class="results-inner">
+      <ol id="site-results" class="site-results" aria-label="Resultados de sites"></ol>
+      <div id="image-results" class="image-results" aria-label="Resultados de imagens" hidden></div>
+
+      <section id="no-results" class="empty-state" hidden aria-labelledby="empty-title">
+        <h2 id="empty-title">Nenhum resultado encontrado</h2>
+        <p id="empty-body">Tente outros termos.</p>
+      </section>
+
+      <nav id="pagination" class="pagination" aria-label="Paginação de resultados" hidden>
+        <button id="prev-page" class="page-button" type="button">Anterior</button>
+        <span id="page-indicator" class="page-indicator" aria-live="polite"></span>
+        <button id="next-page" class="page-button" type="button">Próxima</button>
+      </nav>
+    </div>
+  </main>
+
+  <template id="site-template">
+    <li class="site-result">
+      <h2 class="site-title"><a rel="noopener noreferrer"></a></h2>
+      <p class="site-source">
+        <span class="site-domain"></span>
+        <span class="site-path"></span>
+      </p>
+      <p class="site-snippet"></p>
+    </li>
+  </template>
+
+  <template id="image-template">
+    <figure class="image-result">
+      <a class="image-link" rel="noopener noreferrer" target="_blank">
+        <span class="image-frame">
+          <img loading="lazy" decoding="async" referrerpolicy="no-referrer" alt="">
+          <span class="image-fallback" hidden>Imagem indisponível</span>
+        </span>
+      </a>
+      <figcaption class="image-caption">
+        <span class="image-alt"></span>
+        <span class="image-domain"></span>
+      </figcaption>
+    </figure>
+  </template>
+</body>
+</html>
