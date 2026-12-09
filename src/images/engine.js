@@ -2,7 +2,7 @@ import { InvertedIndex, unpackField } from '../search/inverted-index.js';
 import { parseQuery, tokenize, termFrequency } from '../search/tokenizer.js';
 import { idf, normalizedTermWeight, bm25FromWeight, roundScore } from '../search/ranking.js';
 
-const STATE_VERSION = 1;
+const STATE_VERSION = 2;
 
 function urlTokens(url) {
   try {
@@ -104,6 +104,7 @@ export class ImageEngine {
       if (prefixEnabled && (termIndex === queryTerms.length - 1 || !exact)) {
         for (const expansion of this.index.termsWithPrefix(term, this.config.prefix?.maxExpansions ?? 8)) {
           if (seenVariants.has(expansion)) continue;
+          if (expansion.length - term.length > 3) continue;
           seenVariants.add(expansion);
           variants.push({ term: expansion, weight: this.config.prefix?.weight ?? 0.55 });
         }

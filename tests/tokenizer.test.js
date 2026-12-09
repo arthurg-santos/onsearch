@@ -20,7 +20,7 @@ test('normalizeText remove acentos e caixa', () => {
 });
 
 test('tokenize separa letras e números e preserva ordem', () => {
-  assert.deepEqual(tokenize('Node.js 20 e café'), ['node', 'js', '20', 'e', 'cafe']);
+  assert.deepEqual(tokenize('Node.js 20 e café'), ['node.js', 'node', 'js', '20', 'e', 'cafe']);
   assert.deepEqual(tokenize('Ação, coração!'), ['acao', 'coracao']);
   assert.deepEqual(tokenize('um dois três', { limit: 2 }), ['um', 'dois']);
   assert.deepEqual(tokenize('o a de', { keepStopwords: false }), []);
@@ -101,4 +101,28 @@ test('makeSnippet trunca conteúdo sem termo', () => {
 
 test('collapseWhitespace normaliza espaços', () => {
   assert.equal(collapseWhitespace('  a \n\t b  '), 'a b');
+});
+
+test('tokenize preserva termos técnicos como token único', () => {
+  assert.deepEqual(tokenize('Aprenda C++ e C#'), ['aprenda', 'c++', 'e', 'c#']);
+  assert.deepEqual(tokenize('Use .NET e asp.net'), ['use', '.net', 'net', 'e', 'asp.net', 'asp', 'net']);
+  assert.deepEqual(tokenize('Taxa de 13,75% ou 100%'), ['taxa', 'de', '13,75%', 'ou', '100%']);
+  assert.deepEqual(tokenize('Versão 20.11.0 estável'), ['versao', '20.11.0', '20', '11', '0', 'estavel']);
+});
+
+test('tokenize com expandTechnicalParts=false mantém só o token composto', () => {
+  assert.deepEqual(tokenize('Node.js C++', { expandTechnicalParts: false }), ['node.js', 'c++']);
+});
+
+test('parseQuery trata C++, C#, .NET, percentuais e versões como termos únicos', () => {
+  assert.deepEqual(parseQuery('C++').terms, ['c++']);
+  assert.deepEqual(parseQuery('C#').terms, ['c#']);
+  assert.deepEqual(parseQuery('.NET').terms, ['.net']);
+  assert.deepEqual(parseQuery('100%').terms, ['100%']);
+  assert.deepEqual(parseQuery('Node.js 20.11').terms, ['node.js', '20.11']);
+});
+
+test('tokenizeWithOffsets expõe o token técnico completo', () => {
+  const tokens = tokenizeWithOffsets('Aprenda C++ hoje');
+  assert.ok(tokens.some((token) => token.normalized === 'c++'));
 });

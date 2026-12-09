@@ -9,10 +9,94 @@ import {
   roundScore
 } from './ranking.js';
 
-const STATE_VERSION = 1;
+const STATE_VERSION = 2;
 
 function documentKey(doc) {
   return `${doc.url}\u0000${doc.indexedAt || ''}\u0000${doc.contentHash || ''}`;
+}
+
+const GENERIC_TITLE_RE = /^(ultimas|ultimas noticias|noticias|home|homepage|pagina inicial|portal|quem e quem|fale conosco|termos de uso|politica de privacidade)(\s|$)/;
+
+function pathSegments(url) {
+  try {
+    return new URL(url).pathname.split('/').filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+// Homepages and section hubs compete with articles on body-term density alone.
+// Penalize them structurally so specific pages win ties and near-ties.
+export function pagePenaltyFactor(doc, ranking = {}) {
+  const homepage = ranking.homepagePenalty ?? 0.35;
+  const section = ranking.sectionPenalty ?? 0.55;
+  const genericTitle = ranking.genericTitlePenalty ?? 0.75;
+  const segments = pathSegments(doc.url || '');
+  let factor = 1;
+  if (segments.length === 0) factor *= homepage;
+  else if (segments.length === 1) factor *= section;
+
+  const title = normalizeText(doc.title || '').trim();
+  const domain = normalizeText(doc.domain || '');
+  const brand = domain.replace(/^www\./, '').split('.')[0] || '';
+  if (!title || title === brand || title === domain || GENERIC_TITLE_RE.test(title)) {
+    factor *= genericTitle;
+  }
+  return factor;
+}
+
+function termMatchesToken(token, term) {
+  // Prefix match doubles as light stemming, capped so 'bolo' does not
+  // match 'bolsonaro' (length gap 5) while 'programacao' still matches
+  // 'programacoes' (gap 1).
+  return token === term
+    || (term.length >= 3 && token.length - term.length <= 3 && token.startsWith(term));
+}
+
+// Minimal-window proximity: 1 when all query terms are adjacent, drops as
+// the smallest span covering every term grows. Returns 0 if any term absent.
+export function proximityFactor(tokens, terms) {
+  if (!tokens?.length || !terms?.length) return 0;
+  const positions = [];
+  for (let ti = 0; ti < terms.length; ti += 1) {
+    const term = terms[ti];
+    let idx = tokens.indexOf(term);
+    if (idx === -1 && term.length >= 3) {
+      for (let pos = 0; pos < tokens.length; pos += 1) {
+        if (termMatchesToken(tokens[pos], term)) positions.push([pos, ti]);
+      }
+      continue;
+    }
+    while (idx !== -1) {
+      positions.push([idx, ti]);
+      idx = tokens.indexOf(term, idx + 1);
+    }
+  }
+  if (positions.length < terms.length) return 0;
+  positions.sort((a, b) => a[0] - b[0]);
+  const counts = new Array(terms.length).fill(0);
+  let distinct = 0;
+  let left = 0;
+  let best = Infinity;
+  for (let right = 0; right < positions.length; right += 1) {
+    if (counts[positions[right][1]] === 0) distinct += 1;
+    counts[positions[right][1]] += 1;
+    while (distinct === terms.length) {
+      best = Math.min(best, positions[right][0] - positions[left][0] + 1);
+      counts[positions[left][1]] -= 1;
+      if (counts[positions[left][1]] === 0) distinct -= 1;
+      left += 1;
+    }
+  }
+  return best === Infinity ? 0 : terms.length / best;
+}
+
+function normalizedWordString(text, limit = Infinity) {
+  return ` ${tokenize(text || '', { expandTechnicalParts: false, limit }).join(' ')} `;
+}
+
+function fieldContainsPhrase(wordString, phraseTokens) {
+  return wordString.includes(` ${phraseTokens.join(' ')} `);
 }
 
 export class SearchEngine {
@@ -133,6 +217,7 @@ export class SearchEngine {
     const boosts = this.config.fieldBoosts;
     const scores = new Map();
     const matched = new Map();
+    const matchedExact = new Map();
     const termInfo = [];
 
     for (let termIndex = 0; termIndex < queryTerms.length; termIndex += 1) {
@@ -154,6 +239,8 @@ export class SearchEngine {
         const weight = this.config.prefix?.weight ?? 0.55;
         for (const expansion of expansions) {
           if (seenVariants.has(expansion)) continue;
+          // Stem guard: reject long expansions such as bolo -> bolsonaro.
+          if (expansion.length - term.length > 3) continue;
           seenVariants.add(expansion);
           variants.push({ term: expansion, weight });
         }
@@ -189,14 +276,23 @@ export class SearchEngine {
             matched.set(docId, docTerms);
           }
           docTerms.add(termIndex);
+          if (variant.term === term) {
+            let exactTerms = matchedExact.get(docId);
+            if (!exactTerms) {
+              exactTerms = new Set();
+              matchedExact.set(docId, exactTerms);
+            }
+            exactTerms.add(termIndex);
+          }
         }
       }
 
       termInfo.push({ term, docs: matchedDocs.size });
     }
 
+    const ranking = this.config.ranking || {};
     const now = Date.now();
-    const ranked = [];
+    let ranked = [];
     for (const [docId, baseScore] of scores) {
       const doc = this.docs[docId];
       if (!doc) continue;
@@ -215,7 +311,23 @@ export class SearchEngine {
       }
       score += freshnessBoost(doc.publishedAt, now);
 
-      ranked.push({ docId, score, coverage });
+      ranked.push({ docId, score, coverage, matchedCount: matchedTerms.size, exactCount: matchedExact.get(docId)?.size || 0 });
+    }
+
+    // Multi-term precision gate: a 2-term query needs both terms somewhere;
+    // longer queries need at least half. Exact matches gate first (prefix
+    // stems such as bolo/bolsonaro must not satisfy the gate); if no exact
+    // survivor exists, stem matches gate instead. Falls back to the ungated
+    // set when nothing survives, so recall never drops to zero from the gate.
+    if (queryTerms.length > 1 && ranked.length > 0) {
+      const required = queryTerms.length === 2 ? 2 : Math.ceil(queryTerms.length / 2);
+      const exactGated = ranked.filter((entry) => entry.exactCount >= required);
+      if (exactGated.length > 0) {
+        ranked = exactGated;
+      } else {
+        const gated = ranked.filter((entry) => entry.matchedCount >= required);
+        if (gated.length > 0) ranked = gated;
+      }
     }
 
     if (ranked.length === 0) {
@@ -225,28 +337,84 @@ export class SearchEngine {
     ranked.sort((a, b2) => b2.score - a.score || b2.coverage - a.coverage);
 
     if (phrases.length > 0 || queryTerms.length > 1) {
-      const inspectCount = Math.min(ranked.length, phrases.length > 0 ? 40 : 120);
+      const phraseBoosts = ranking.phraseBoosts || {};
+      const proximityBoosts = ranking.proximityBoosts || {};
+      const titleCoverageBoost = ranking.titleCoverageBoost ?? 2.2;
+      const descriptionCoverageBoost = ranking.descriptionCoverageBoost ?? 0.9;
+      const phraseTokenLists = phrases
+        .map((phrase) => tokenize(phrase, { expandTechnicalParts: false }))
+        .filter((tokens) => tokens.length > 0);
+      const hasPhrases = phraseTokenLists.length > 0;
+      // Phrase checks scan further (exact match can sit below the top 120);
+      // title/description coverage and proximity stay on the top 120, with
+      // body proximity limited to the top 10 for cost (body tokenization dominates).
+      const inspectCount = Math.min(ranked.length, hasPhrases ? 500 : 120);
+      const phraseSurvivors = hasPhrases ? new Set() : null;
       for (let i = 0; i < inspectCount; i += 1) {
         const entry = ranked[i];
         const doc = this.docs[entry.docId];
-        const title = normalizeText(doc.title || '');
-        const description = normalizeText(doc.description || '');
-        for (const phrase of phrases) {
-          if (title.includes(phrase)) entry.score += 4;
-          else if (description.includes(phrase)) entry.score += 2;
-          else if (normalizeText(doc.content || '').includes(phrase)) entry.score += 0.5;
+        let titleWords = null;
+        let descriptionWords = null;
+        let contentWords = null;
+        if (hasPhrases) {
+          titleWords = normalizedWordString(doc.title || '');
+          descriptionWords = normalizedWordString(doc.description || '');
+          contentWords = normalizedWordString(doc.content || '', 20_000);
+          const matchesAll = phraseTokenLists.every((tokens) =>
+            fieldContainsPhrase(titleWords, tokens)
+            || fieldContainsPhrase(descriptionWords, tokens)
+            || fieldContainsPhrase(contentWords, tokens));
+          if (!matchesAll) continue;
+          phraseSurvivors.add(entry.docId);
+          for (const tokens of phraseTokenLists) {
+            if (fieldContainsPhrase(titleWords, tokens)) entry.score += phraseBoosts.title ?? 4;
+            else if (fieldContainsPhrase(descriptionWords, tokens)) entry.score += phraseBoosts.description ?? 2;
+            else entry.score += phraseBoosts.body ?? 0.5;
+          }
         }
-        if (queryTerms.length > 1) {
-          const titleTokens = new Set(tokenize(doc.title || ''));
-          const descriptionTokens = new Set(tokenize(doc.description || ''));
+        if (queryTerms.length > 1 && i < 120) {
+          const titleTokens = tokenize(doc.title || '', { expandTechnicalParts: false });
+          const descriptionTokens = tokenize(doc.description || '', { expandTechnicalParts: false });
           let titleMatches = 0;
           let descriptionMatches = 0;
           for (const term of queryTerms) {
-            if ([...titleTokens].some((token) => token === term || (term.length >= 3 && token.startsWith(term)))) titleMatches += 1;
-            else if ([...descriptionTokens].some((token) => token === term || (term.length >= 3 && token.startsWith(term)))) descriptionMatches += 1;
+            if (titleTokens.some((token) => termMatchesToken(token, term))) titleMatches += 1;
+            else if (descriptionTokens.some((token) => termMatchesToken(token, term))) descriptionMatches += 1;
           }
-          entry.score += Math.min(1, titleMatches / queryTerms.length) * 0.9;
-          entry.score += Math.min(1, descriptionMatches / queryTerms.length) * 0.3;
+          entry.score += Math.min(1, titleMatches / queryTerms.length) * titleCoverageBoost;
+          entry.score += Math.min(1, descriptionMatches / queryTerms.length) * descriptionCoverageBoost;
+
+          entry.score += proximityFactor(titleTokens, queryTerms) * (proximityBoosts.title ?? 2);
+          entry.score += proximityFactor(descriptionTokens, queryTerms) * (proximityBoosts.description ?? 1);
+          if (i < 10) {
+            const bodyTokens = tokenize(doc.content || '', { expandTechnicalParts: false, limit: 3_000 });
+            entry.score += proximityFactor(bodyTokens, queryTerms) * (proximityBoosts.body ?? 0.6);
+          }
+        }
+      }
+      ranked.sort((a, b2) => b2.score - a.score || b2.coverage - a.coverage);
+      // Quoted phrases are exact: only documents containing every phrase as a
+      // contiguous token sequence survive. No fallback when nothing matches.
+      if (hasPhrases) ranked = ranked.filter((entry) => phraseSurvivors.has(entry.docId));
+    }
+
+    // Specificity penalty: demote homepages, section hubs and generic titles
+    // relative to specific articles. Applied to every candidate, so ordering
+    // among same-type pages is unchanged. Also demote very short body pages
+    // whose title and description contain no query term: their BM25 length
+    // normalization inflates scattered body mentions (hub headline lists).
+    if (ranked.length > 0) {
+      const avgBodyLength = this.index.averageLength(2);
+      const shortBodyPenalty = ranking.shortBodyPenalty ?? 0.45;
+      for (const entry of ranked) {
+        const doc = this.docs[entry.docId];
+        if (!doc) continue;
+        entry.score *= pagePenaltyFactor(doc, ranking);
+        const bodyLength = this.index.getFieldLengths(entry.docId)[2] || 0;
+        if (avgBodyLength > 0 && bodyLength > 0 && bodyLength < avgBodyLength * 0.5) {
+          const metaTokens = tokenize(`${doc.title || ''} ${doc.description || ''}`, { expandTechnicalParts: false });
+          const inMeta = queryTerms.some((term) => metaTokens.some((token) => termMatchesToken(token, term)));
+          if (!inMeta) entry.score *= shortBodyPenalty;
         }
       }
       ranked.sort((a, b2) => b2.score - a.score || b2.coverage - a.coverage);

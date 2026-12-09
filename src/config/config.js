@@ -7,32 +7,104 @@ const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 const packageJson = JSON.parse(fs.readFileSync(path.join(projectRoot, 'package.json'), 'utf8'));
 
 export const SEEDS = [
-  'https://www.gov.br/',
+  // Notícias
+  'https://g1.globo.com/',
+  'https://www.bbc.com/portuguese',
+  'https://www.dw.com/pt-br/',
+  'https://www.nexojornal.com.br/',
+  'https://apublica.org/',
   'https://agenciabrasil.ebc.com.br/',
+  'https://www.reuters.com/',
+  'https://apnews.com/',
+  'https://www.theguardian.com/',
+
+  // Ciência e tecnologia
+  'https://www.sciencedaily.com/',
+  'https://phys.org/',
+  'https://arstechnica.com/',
+  'https://www.technologyreview.com/',
+  'https://spectrum.ieee.org/',
+  'https://techcrunch.com/',
+  'https://www.nature.com/',
+  'https://www.science.org/',
+  'https://www.nasa.gov/',
+  'https://www.esa.int/',
+  'https://arxiv.org/',
+
+  // Educação e conhecimento
+  'https://pt.wikipedia.org/',
+  'https://www.khanacademy.org/',
+  'https://brasilescola.uol.com.br/',
+  'https://mundoeducacao.uol.com.br/',
+  'https://www.todamateria.com.br/',
+  'https://openstax.org/',
+  'https://ocw.mit.edu/',
+  'https://www.britannica.com/',
+  'https://plato.stanford.edu/',
+  'https://www.gutenberg.org/',
+  'https://www.wikidata.org/',
+
+  // Programação e tecnologia
+  'https://github.com/',
+  'https://gitlab.com/',
+  'https://stackoverflow.com/',
+  'https://developer.mozilla.org/',
+  'https://www.w3.org/',
+  'https://web.dev/',
+  'https://www.freecodecamp.org/',
+  'https://dev.to/',
+  'https://nodejs.org/',
+  'https://nodejs.org/docs/latest/api/',
+  'https://www.python.org/',
+  'https://www.rust-lang.org/',
+  'https://go.dev/',
+  'https://wiki.archlinux.org/',
+  'https://www.debian.org/doc/',
+  'https://www.rfc-editor.org/',
+  'https://docs.github.com/',
+
+  // Cultura e entretenimento
+  'https://www.imdb.com/',
+  'https://www.rottentomatoes.com/',
+  'https://letterboxd.com/',
+  'https://www.themoviedb.org/',
+  'https://www.si.edu/',
+  'https://www.europeana.eu/',
+  'https://artsandculture.google.com/',
+  'https://museunacional.ufrj.br/',
+
+  // Imagens
+  'https://unsplash.com/',
+  'https://www.pexels.com/',
+  'https://commons.wikimedia.org/',
+  'https://www.flickr.com/',
+  'https://openverse.org/',
+  'https://www.loc.gov/pictures/',
+
+  // Governo e dados públicos
+  'https://www.gov.br/',
+  'https://dados.gov.br/',
+  'https://portaldatransparencia.gov.br/',
+  'https://www.ibge.gov.br/',
+  'https://www.bcb.gov.br/',
+  'https://www.gov.br/inpe/',
+  'https://www.ipea.gov.br/',
+  'https://www12.senado.leg.br/',
   'https://www12.senado.leg.br/noticias',
   'https://www.camara.leg.br/',
   'https://www.fiocruz.br/',
-  'https://www.ipea.gov.br/',
-  'https://www.ibge.gov.br/',
-  'https://www.ufrgs.br/',
   'https://www.usp.br/',
   'https://www.unicamp.br/',
-  'https://www.fapesp.br/',
-  'https://pt.wikipedia.org/',
-  'https://www.wikidata.org/',
-  'https://www.britannica.com/',
-  'https://plato.stanford.edu/',
-  'https://developer.mozilla.org/',
-  'https://nodejs.org/docs/latest/api/',
-  'https://docs.github.com/',
-  'https://www.rfc-editor.org/',
-  'https://www.w3.org/',
-  'https://web.dev/',
-  'https://www.nasa.gov/',
-  'https://www.esa.int/',
-  'https://www.nature.com/',
-  'https://arxiv.org/',
-  'https://www.science.org/'
+  'https://www.ufrgs.br/',
+  'https://fapesp.br/',
+
+  // Comunidades e blogs
+  'https://medium.com/',
+  'https://substack.com/',
+  'https://hashnode.com/',
+  'https://lobste.rs/',
+  'https://www.reddit.com/',
+  'https://wordpress.com/'
 ];
 
 export const DEFAULTS = {
@@ -58,8 +130,18 @@ export const DEFAULTS = {
     maxOffset: 1000,
     k1: 1.2,
     b: 0.75,
-    fieldBoosts: { title: 3.2, description: 1.7, body: 1, keywords: 1.6 },
-    prefix: { enabled: true, minLength: 3, maxExpansions: 8, weight: 0.55 }
+    fieldBoosts: { title: 4.2, description: 2.2, body: 1, keywords: 1.8 },
+    prefix: { enabled: true, minLength: 3, maxExpansions: 8, weight: 0.55 },
+    ranking: {
+      homepagePenalty: 0.35,
+      sectionPenalty: 0.55,
+      genericTitlePenalty: 0.75,
+      shortBodyPenalty: 0.45,
+      titleCoverageBoost: 2.2,
+      descriptionCoverageBoost: 0.9,
+      proximityBoosts: { title: 2, description: 1, body: 0.6 },
+      phraseBoosts: { title: 4, description: 2, body: 0.5 }
+    }
   },
   crawler: {
     seeds: SEEDS,

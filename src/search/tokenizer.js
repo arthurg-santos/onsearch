@@ -1,6 +1,21 @@
 const WORD_RE = /[\p{L}\p{N}]+/gu;
 const MARK_RE = /\p{M}+/gu;
 const MAX_TOKEN_LENGTH = 64;
+// Technical tokens stay whole: c++, c#, .net, node.js, 20.11, 100%, 13,75%.
+// Alternatives are tried in order, so the plain word pattern comes last.
+const TOKEN_RE = /[\p{L}\p{N}]+(?:\+\+\d*|#|%)|\d+(?:[.,]\d+)+(?:%)?|\.[\p{L}][\p{L}\p{N}]*(?:\+\+\d*|#)?|[\p{L}\p{N}]+(?:\.[\p{L}\p{N}]+)+(?:\+\+\d*|#|%)?|[\p{L}\p{N}]+/gu;
+
+export function isTechnicalToken(token) {
+  return /[+#%]/.test(token) || token.startsWith('.') || /^\d+[.,]\d+/.test(token)
+    || /^[\p{L}\p{N}]+(?:\.[\p{L}\p{N}]+)+$/u.test(token);
+}
+
+function splitTechnicalParts(token) {
+  // c++, c# and percents match only as a unit; dotted/version tokens also
+  // contribute their parts so plain queries ('node', 'net') still find them.
+  if (/[+#%]/.test(token)) return token.includes('.') && !/%$/.test(token) ? [...token.matchAll(new RegExp(WORD_RE.source, 'gu'))].map((m) => m[0]) : [];
+  return [...token.matchAll(new RegExp(WORD_RE.source, 'gu'))].map((m) => m[0]);
+}
 
 export const STOPWORDS = new Set([
   // português
@@ -25,17 +40,22 @@ export function normalizeText(text) {
     .toLowerCase();
 }
 
-export function tokenize(text, { limit = Infinity, keepStopwords = true } = {}) {
+export function tokenize(text, { limit = Infinity, keepStopwords = true, expandTechnicalParts = true } = {}) {
   const normalized = normalizeText(text);
   const tokens = [];
-  const re = new RegExp(WORD_RE.source, 'gu');
+  const re = new RegExp(TOKEN_RE.source, 'gu');
   let match;
   while ((match = re.exec(normalized)) !== null) {
     const token = match[0];
     if (token.length > MAX_TOKEN_LENGTH) continue;
-    if (!keepStopwords && STOPWORDS.has(token)) continue;
-    tokens.push(token);
-    if (tokens.length >= limit) break;
+    const candidates = isTechnicalToken(token)
+      ? (expandTechnicalParts ? [token, ...splitTechnicalParts(token)] : [token])
+      : [token];
+    for (const candidate of candidates) {
+      if (!keepStopwords && STOPWORDS.has(candidate)) continue;
+      tokens.push(candidate);
+      if (tokens.length >= limit) return tokens;
+    }
   }
   return tokens;
 }
@@ -43,11 +63,19 @@ export function tokenize(text, { limit = Infinity, keepStopwords = true } = {}) 
 export function tokenizeWithOffsets(text) {
   const source = String(text ?? '');
   const matches = [];
-  const re = /[\p{L}\p{N}]+/gu;
+  const re = new RegExp(TOKEN_RE.source, 'gu');
   let match;
   while ((match = re.exec(source)) !== null) {
     if (match[0].length > MAX_TOKEN_LENGTH) continue;
-    matches.push({ raw: match[0], start: match.index, normalized: normalizeText(match[0]) });
+    const normalized = normalizeText(match[0]);
+    if (isTechnicalToken(normalized)) {
+      matches.push({ raw: match[0], start: match.index, normalized });
+      for (const part of splitTechnicalParts(normalized)) {
+        matches.push({ raw: match[0], start: match.index, normalized: part });
+      }
+    } else {
+      matches.push({ raw: match[0], start: match.index, normalized });
+    }
   }
   return matches;
 }
@@ -73,9 +101,9 @@ export function parseQuery(raw) {
     return ' ';
   });
 
-  let tokens = tokenize(withoutQuotes);
+  let tokens = tokenize(withoutQuotes, { expandTechnicalParts: false });
   if (tokens.length === 0 && phrases.length > 0) {
-    for (const phrase of phrases) tokens.push(...tokenize(phrase));
+    for (const phrase of phrases) tokens.push(...tokenize(phrase, { expandTechnicalParts: false }));
   }
   if (tokens.length === 0) return { terms: [], phrases, raw: input };
 
@@ -96,7 +124,7 @@ export function parseQuery(raw) {
 export function extractKeywords(text, limit = 12) {
   const frequencies = new Map();
   for (const token of tokenize(text, { keepStopwords: false })) {
-    if (token.length < 3 || /^\d+$/.test(token)) continue;
+    if (token.length < 3 || /^\d+(?:[.,]\d+)*$/.test(token)) continue;
     frequencies.set(token, (frequencies.get(token) || 0) + 1);
   }
   return [...frequencies.entries()]

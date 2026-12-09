@@ -75,14 +75,14 @@ test('deduplica documentos com o mesmo contentHash', () => {
   assert.equal(engine.search('copia').total, 1);
 });
 
-test('frase entre aspas favorece correspondência exata no título', () => {
+test('frase entre aspas exige correspondência exata contígua', () => {
   const docs = [
     doc({ title: 'Motor de busca independente', content: 'Descrição.', url: 'https://a.test/frase', contentHash: 'f' }),
     doc({ title: 'Motor independente de busca', content: 'Descrição.', url: 'https://a.test/invertido', contentHash: 'i' })
   ];
   const engine = makeEngine(docs);
   const result = engine.search('"motor de busca"');
-  assert.equal(result.total, 2);
+  assert.equal(result.total, 1);
   assert.equal(result.results[0].url, 'https://a.test/frase');
 });
 
@@ -212,6 +212,136 @@ test('busca de imagens deduplica URLs e pagina resultados', () => {
   assert.equal(first.results.length, 2);
   assert.equal(second.results.length, 2);
   assert.equal(new Set([...first.results, ...second.results].map((item) => item.imageUrl)).size, 4);
+});
+
+test('homepage é rebaixada em relação a artigo específico', () => {
+  const docs = [
+    doc({ title: 'Portal de notícias', content: 'fotossíntese '.repeat(30), url: 'https://a.test/', contentHash: 'home' }),
+    doc({ title: 'Fotossíntese nas plantas', content: 'A fotossíntese converte luz em energia química nas folhas.', url: 'https://a.test/ciencia/fotossintese', contentHash: 'art' })
+  ];
+  const engine = makeEngine(docs);
+  const result = engine.search('fotossintese');
+  assert.equal(result.results[0].url, 'https://a.test/ciencia/fotossintese');
+});
+
+test('página de seção de um segmento é rebaixada em relação a artigo', () => {
+  const docs = [
+    doc({ title: 'Ciência', content: 'termobárica '.repeat(20), url: 'https://a.test/ciencia', contentHash: 'sec' }),
+    doc({ title: 'Pressão termobárica extrema', content: 'A pressão termobárica extrema muda materiais.', url: 'https://a.test/ciencia/pressao-termobarica', contentHash: 'art2' })
+  ];
+  const engine = makeEngine(docs);
+  const result = engine.search('termobarica');
+  assert.equal(result.results[0].url, 'https://a.test/ciencia/pressao-termobarica');
+});
+
+test('gate de cobertura exige os dois termos em consulta de dois termos', () => {
+  const docs = [
+    doc({ title: 'Machado em ação policial', content: 'machado machado machado machado', url: 'https://a.test/so-machado', contentHash: 'm1' }),
+    doc({ title: 'Machado de Assis: o autor', content: 'Machado de Assis escreveu Dom Casmurro e Memorial de Aires.', url: 'https://a.test/autor', contentHash: 'm2' })
+  ];
+  const engine = makeEngine(docs);
+  const result = engine.search('Machado de Assis');
+  assert.equal(result.total, 1);
+  assert.equal(result.results[0].url, 'https://a.test/autor');
+});
+
+test('proximidade premia termos adjacentes sobre termos espalhados', () => {
+  const filler = 'texto de preenchimento neutro sobre outros assuntos '.repeat(30);
+  const docs = [
+    doc({ title: 'Documento sobre juros', content: `taxa selic ${filler}`, url: 'https://a.test/adjacente', contentHash: 'adj' }),
+    doc({ title: 'Documento sobre juros', content: `taxa ${filler} selic fim`, url: 'https://a.test/espalhado', contentHash: 'esp' })
+  ];
+  const engine = makeEngine(docs);
+  const result = engine.search('taxa selic');
+  assert.equal(result.results[0].url, 'https://a.test/adjacente');
+});
+
+test('título e descrição pesam mais que corpo isolado', () => {
+  const docs = [
+    doc({
+      title: 'Vacinação infantil no Brasil',
+      description: 'Campanha de vacinação infantil amplia cobertura nacional.',
+      content: 'Relatório geral sem detalhes específicos do tema desta página.',
+      url: 'https://a.test/meta', contentHash: 'meta'
+    }),
+    doc({
+      title: 'Informe semanal',
+      description: 'Resumo de ocorrências da semana.',
+      content: `${'vacinação infantil '.repeat(12)}${'outros temas variados. '.repeat(30)}`,
+      url: 'https://a.test/corpo', contentHash: 'corpo2'
+    })
+  ];
+  const engine = makeEngine(docs);
+  const result = engine.search('vacinação infantil');
+  assert.equal(result.results[0].url, 'https://a.test/meta');
+});
+
+test('frase exata só no corpo também é aceita; frase ausente retorna zero', () => {
+  const docs = [
+    doc({ title: 'Economia hoje', content: `Análise longa. ${'palavra neutra '.repeat(20)} O Copom manteve a taxa selic inalterada. Fim.`, url: 'https://a.test/corpo-frase', contentHash: 'cf' }),
+    doc({ title: 'Taxa e Selic separados', content: 'taxa aqui. selic ali. nenhum dos dois juntos.', url: 'https://a.test/sem-frase', contentHash: 'sf' })
+  ];
+  const engine = makeEngine(docs);
+  const found = engine.search('"taxa selic"');
+  assert.equal(found.total, 1);
+  assert.equal(found.results[0].url, 'https://a.test/corpo-frase');
+  assert.equal(engine.search('"selic taxa"').total, 0);
+});
+
+test('prefixo não casa expansão longa (bolo não casa bolsonaro)', () => {
+  const docs = [
+    doc({ title: 'Bolsonaro anuncia medida', content: 'O presidente Bolsonaro anunciou nova medida econômica.', url: 'https://a.test/bolsonaro', contentHash: 'bol' }),
+    doc({ title: 'Bolo de chocolate', content: 'Receita de bolo de chocolate com cobertura.', url: 'https://a.test/bolo', contentHash: 'bolo' })
+  ];
+  const engine = makeEngine(docs);
+  const result = engine.search('bolo');
+  assert.equal(result.total, 1);
+  assert.equal(result.results[0].url, 'https://a.test/bolo');
+});
+
+test('busca por C++, C# e .NET não casa letra solta nem termos parciais', () => {
+  const docs = [
+    doc({ title: 'Curso de C++', content: 'Aprenda C++ com exercícios de ponteiros e templates.', url: 'https://a.test/cpp', contentHash: 'cpp' }),
+    doc({ title: 'Curso de C#', content: 'Aprenda C# com .NET e exercícios práticos.', url: 'https://a.test/csharp', contentHash: 'cs' }),
+    doc({ title: 'A letra C', content: 'A letra c aparece em muitos textos comuns.', url: 'https://a.test/letra', contentHash: 'letra' })
+  ];
+  const engine = makeEngine(docs);
+  assert.deepEqual(engine.search('C++').results.map((item) => item.url), ['https://a.test/cpp']);
+  assert.deepEqual(engine.search('C#').results.map((item) => item.url), ['https://a.test/csharp']);
+  assert.deepEqual(engine.search('.NET').results.map((item) => item.url), ['https://a.test/csharp']);
+});
+
+test('percentual e versão de software casam como token único', () => {
+  const docs = [
+    doc({ title: 'Índice sobe 100%', content: 'O índice fechou em alta de 100% no mês.', url: 'https://a.test/pct', contentHash: 'pct' }),
+    doc({ title: 'Cem pontos', content: 'O índice avançou 100 pontos no pregão.', url: 'https://a.test/pontos', contentHash: 'pontos' }),
+    doc({ title: 'Node.js 20.11 lançado', content: 'Notas da versão 20.11 do Node.js com correções.', url: 'https://a.test/node2011', contentHash: 'n2011' }),
+    doc({ title: 'Node e números', content: 'node 20 11 em lista separada de itens.', url: 'https://a.test/node-sep', contentHash: 'nsep' })
+  ];
+  const engine = makeEngine(docs);
+  assert.deepEqual(engine.search('100%').results.map((item) => item.url), ['https://a.test/pct']);
+  assert.deepEqual(engine.search('Node.js 20.11').results.map((item) => item.url), ['https://a.test/node2011']);
+});
+
+test('hub curto de manchetes sem o termo no título é rebaixado', () => {
+  const docs = [
+    doc({
+      title: 'Especial do dia',
+      description: 'Especial do dia',
+      content: 'bolo receita bolo festa receita especial do dia bolo cobertura',
+      keywords: ['bolo'],
+      url: 'https://a.test/especial', contentHash: 'hub'
+    }),
+    doc({
+      title: 'Receita de bolo caseiro',
+      description: 'Aprenda uma receita de bolo caseiro simples e fofa.',
+      content: 'Esta receita de bolo caseiro usa farinha, ovos, açúcar e fermento. O bolo fica macio e dourado no forno.',
+      url: 'https://a.test/receita-bolo', contentHash: 'receita'
+    })
+  ];
+  const engine = makeEngine(docs);
+  const result = engine.search('receita de bolo');
+  assert.equal(result.results[0].url, 'https://a.test/receita-bolo');
 });
 
 test('estado de imagens pode ser salvo e recarregado', () => {
