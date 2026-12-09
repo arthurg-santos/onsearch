@@ -140,7 +140,10 @@ export const DEFAULTS = {
       titleCoverageBoost: 2.2,
       descriptionCoverageBoost: 0.9,
       proximityBoosts: { title: 2, description: 1, body: 0.6 },
-      phraseBoosts: { title: 4, description: 2, body: 0.5 }
+      phraseBoosts: { title: 4, description: 2, body: 0.5 },
+      nameProximityWindow: 10,
+      proximityGateBase: 12,
+      proximityGatePerTerm: 4
     }
   },
   crawler: {

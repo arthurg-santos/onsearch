@@ -344,6 +344,68 @@ test('hub curto de manchetes sem o termo no título é rebaixado', () => {
   assert.equal(result.results[0].url, 'https://a.test/receita-bolo');
 });
 
+test('nome próprio exige termos próximos, não menções distantes', () => {
+  const filler = 'notícia sobre ocorrências policiais na cidade durante a semana toda '.repeat(6);
+  const docs = [
+    doc({ title: 'Ocorrência policial', content: `machado foi citado no boletim. ${filler} assis aparece como testemunha no fim.`, url: 'https://a.test/distante', contentHash: 'dist' }),
+    doc({ title: 'Machado de Assis', content: 'Machado de Assis é considerado o maior autor brasileiro.', url: 'https://a.test/autor-2', contentHash: 'autor2' })
+  ];
+  const engine = makeEngine(docs);
+  const result = engine.search('Machado de Assis');
+  assert.equal(result.total, 1);
+  assert.equal(result.results[0].url, 'https://a.test/autor-2');
+});
+
+test('nome próprio sem nenhuma página próxima retorna zero, não falso positivo', () => {
+  const filler = 'texto neutro de preenchimento sobre outros temas variados hoje '.repeat(8);
+  const docs = [
+    doc({ title: 'Menção distante', content: `marie assinou o documento. ${filler} curie consta na lista ao final.`, url: 'https://a.test/longe', contentHash: 'longe' })
+  ];
+  const engine = makeEngine(docs);
+  assert.equal(engine.search('Marie Curie').total, 0);
+});
+
+test('consulta multi-termo sem página com todos os termos retorna zero', () => {
+  const docs = [
+    doc({ title: 'Só taxa', content: 'taxa taxa taxa', url: 'https://a.test/so-taxa', contentHash: 'st' }),
+    doc({ title: 'Só selic', content: 'selic selic selic', url: 'https://a.test/so-selic', contentHash: 'ss' })
+  ];
+  const engine = makeEngine(docs);
+  assert.equal(engine.search('taxa selic').total, 0);
+});
+
+test('termos espalhados no corpo não passam no gate de proximidade', () => {
+  const filler = 'palavra neutra de preenchimento ocupa espaço no texto corrido aqui ';
+  const docs = [
+    doc({ title: 'Documento neutro', content: `constituicao ${filler.repeat(10)} brasileira apareceu longe no fim.`, url: 'https://a.test/espalhado2', contentHash: 'esp2' }),
+    doc({ title: 'Documento neutro', content: 'A constituicao brasileira vigente data de 1988 e organiza o Estado.', url: 'https://a.test/junto', contentHash: 'junto' })
+  ];
+  const engine = makeEngine(docs);
+  const result = engine.search('constituição brasileira');
+  assert.equal(result.total, 1);
+  assert.equal(result.results[0].url, 'https://a.test/junto');
+});
+
+test('aspas tipográficas exigem frase exata', () => {
+  const docs = [
+    doc({ title: 'Economia', content: 'O Copom manteve a taxa selic atual.', url: 'https://a.test/frase-curly', contentHash: 'fc' }),
+    doc({ title: 'Economia', content: 'taxa de um lado. selic de outro lado.', url: 'https://a.test/sem-frase-curly', contentHash: 'sfc' })
+  ];
+  const engine = makeEngine(docs);
+  const result = engine.search('“taxa selic”');
+  assert.equal(result.total, 1);
+  assert.equal(result.results[0].url, 'https://a.test/frase-curly');
+});
+
+test('consulta .NET encontra página de ASP.NET', () => {
+  const docs = [
+    doc({ title: 'Guia ASP.NET', content: 'Desenvolva aplicações com ASP.NET e C# passo a passo.', url: 'https://a.test/aspnet', contentHash: 'aspnet' }),
+    doc({ title: 'Redes', content: 'O termo net aparece em outro contexto qualquer.', url: 'https://a.test/banner', contentHash: 'banner' })
+  ];
+  const engine = makeEngine(docs);
+  assert.deepEqual(engine.search('.NET').results.map((item) => item.url), ['https://a.test/aspnet']);
+});
+
 test('estado de imagens pode ser salvo e recarregado', () => {
   const images = [{
     imageUrl: 'https://a.test/foo.jpg',

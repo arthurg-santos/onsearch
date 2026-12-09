@@ -2,7 +2,7 @@ import { InvertedIndex, unpackField } from '../search/inverted-index.js';
 import { parseQuery, tokenize, termFrequency } from '../search/tokenizer.js';
 import { idf, normalizedTermWeight, bm25FromWeight, roundScore } from '../search/ranking.js';
 
-const STATE_VERSION = 2;
+const STATE_VERSION = 3;
 
 function urlTokens(url) {
   try {

@@ -1,5 +1,5 @@
 import { InvertedIndex, unpackField } from './inverted-index.js';
-import { parseQuery, tokenize, termFrequency, makeSnippet, normalizeText } from './tokenizer.js';
+import { parseQuery, tokenize, termFrequency, makeSnippet, normalizeText, STOPWORDS } from './tokenizer.js';
 import {
   idf,
   normalizedTermWeight,
@@ -9,7 +9,7 @@ import {
   roundScore
 } from './ranking.js';
 
-const STATE_VERSION = 2;
+const STATE_VERSION = 3;
 
 function documentKey(doc) {
   return `${doc.url}\u0000${doc.indexedAt || ''}\u0000${doc.contentHash || ''}`;
@@ -53,10 +53,9 @@ function termMatchesToken(token, term) {
     || (term.length >= 3 && token.length - term.length <= 3 && token.startsWith(term));
 }
 
-// Minimal-window proximity: 1 when all query terms are adjacent, drops as
-// the smallest span covering every term grows. Returns 0 if any term absent.
-export function proximityFactor(tokens, terms) {
-  if (!tokens?.length || !terms?.length) return 0;
+// Smallest token span covering every term (Infinity when any term absent).
+export function minWindowSpan(tokens, terms) {
+  if (!tokens?.length || !terms?.length) return Infinity;
   const positions = [];
   for (let ti = 0; ti < terms.length; ti += 1) {
     const term = terms[ti];
@@ -72,7 +71,7 @@ export function proximityFactor(tokens, terms) {
       idx = tokens.indexOf(term, idx + 1);
     }
   }
-  if (positions.length < terms.length) return 0;
+  if (positions.length < terms.length) return Infinity;
   positions.sort((a, b) => a[0] - b[0]);
   const counts = new Array(terms.length).fill(0);
   let distinct = 0;
@@ -88,7 +87,14 @@ export function proximityFactor(tokens, terms) {
       left += 1;
     }
   }
-  return best === Infinity ? 0 : terms.length / best;
+  return best;
+}
+
+// Minimal-window proximity: 1 when all query terms are adjacent, drops as
+// the smallest span covering every term grows. Returns 0 if any term absent.
+export function proximityFactor(tokens, terms) {
+  const span = minWindowSpan(tokens, terms);
+  return Number.isFinite(span) ? terms.length / span : 0;
 }
 
 function normalizedWordString(text, limit = Infinity) {
@@ -97,6 +103,76 @@ function normalizedWordString(text, limit = Infinity) {
 
 function fieldContainsPhrase(wordString, phraseTokens) {
   return wordString.includes(` ${phraseTokens.join(' ')} `);
+}
+
+const NAME_PARTICLES = new Set(['de', 'da', 'do', 'dos', 'das', 'di', 'la', 'le', 'von', 'van', 'der', 'den', 'ten', 'ter', 'e', 'y']);
+
+// Longest run of capitalized words in the raw query (allowing lowercase
+// particles between them), restricted to actual query terms. General
+// proper-name detection — no name-specific logic.
+export function detectProperNameTerms(raw, queryTerms) {
+  const withoutQuotes = String(raw ?? '').replace(/["“][^"”]*["”]/g, ' ');
+  const wanted = new Set(queryTerms || []);
+  const words = withoutQuotes.match(/[\p{L}][\p{L}\p{N}'’-]*/gu) || [];
+  let best = [];
+  let current = [];
+  for (const word of words) {
+    const normalized = normalizeText(word);
+    const capitalized = /^\p{Lu}/u.test(word);
+    if (capitalized) {
+      if (wanted.has(normalized) && !current.includes(normalized)) current.push(normalized);
+    } else if (!(STOPWORDS.has(normalized) || NAME_PARTICLES.has(normalized))) {
+      if (current.length > best.length) best = current;
+      current = [];
+    }
+  }
+  if (current.length > best.length) best = current;
+  return best;
+}
+
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+// Smallest char span covering every term in normalized body text, using
+// boundary-aware regex occurrences (native scan, no full tokenization).
+// Stem allowance matches termMatchesToken (prefix diff <= 3).
+export function bodyMinCharSpan(content, terms) {
+  let text = normalizeText(content || '');
+  if (text.length > 60_000) text = text.slice(0, 60_000);
+  if (!text || !terms?.length) return Infinity;
+  const positions = [];
+  for (let ti = 0; ti < terms.length; ti += 1) {
+    const term = terms[ti];
+    const boundary = /^[\p{L}\p{N}]/u.test(term) ? '(?<![\\p{L}\\p{N}])' : '';
+    const re = new RegExp(`${boundary}${escapeRegExp(term)}[\\p{L}\\p{N}]*`, 'gu');
+    let match;
+    let found = 0;
+    while ((match = re.exec(text)) !== null) {
+      if (match[0].length - term.length <= 3) {
+        positions.push([match.index, ti]);
+        found += 1;
+      }
+      if (match[0].length === 0) re.lastIndex += 1;
+    }
+    if (found === 0) return Infinity;
+  }
+  positions.sort((a, b) => a[0] - b[0]);
+  const counts = new Array(terms.length).fill(0);
+  let distinct = 0;
+  let left = 0;
+  let best = Infinity;
+  for (let right = 0; right < positions.length; right += 1) {
+    if (counts[positions[right][1]] === 0) distinct += 1;
+    counts[positions[right][1]] += 1;
+    while (distinct === terms.length) {
+      best = Math.min(best, positions[right][0] - positions[left][0]);
+      counts[positions[left][1]] -= 1;
+      if (counts[positions[left][1]] === 0) distinct -= 1;
+      left += 1;
+    }
+  }
+  return best;
 }
 
 export class SearchEngine {
@@ -317,16 +393,46 @@ export class SearchEngine {
     // Multi-term precision gate: a 2-term query needs both terms somewhere;
     // longer queries need at least half. Exact matches gate first (prefix
     // stems such as bolo/bolsonaro must not satisfy the gate); if no exact
-    // survivor exists, stem matches gate instead. Falls back to the ungated
-    // set when nothing survives, so recall never drops to zero from the gate.
+    // survivor exists, stem matches gate instead. No ungated fallback:
+    // documents matching only one term of a multi-term query are excluded,
+    // even when that empties the result set.
     if (queryTerms.length > 1 && ranked.length > 0) {
       const required = queryTerms.length === 2 ? 2 : Math.ceil(queryTerms.length / 2);
       const exactGated = ranked.filter((entry) => entry.exactCount >= required);
-      if (exactGated.length > 0) {
-        ranked = exactGated;
-      } else {
-        const gated = ranked.filter((entry) => entry.matchedCount >= required);
-        if (gated.length > 0) ranked = gated;
+      ranked = exactGated.length > 0
+        ? exactGated
+        : ranked.filter((entry) => entry.matchedCount >= required);
+    }
+
+    // Proximity gate: terms must co-occur within a small window in some
+    // field. Strict (zero results when nothing passes) for proper-name
+    // queries and queries of up to 3 terms; longer queries fall back to
+    // the coverage-gated set to protect recall on descriptive queries.
+    if (queryTerms.length > 1 && ranked.length > 0) {
+      const nameTerms = detectProperNameTerms(raw, queryTerms);
+      const isNameQuery = nameTerms.length >= 2;
+      const gateTerms = isNameQuery ? nameTerms : queryTerms;
+      const thresholdTokens = isNameQuery
+        ? (ranking.nameProximityWindow ?? 10)
+        : Math.max(ranking.proximityGateBase ?? 12, gateTerms.length * (ranking.proximityGatePerTerm ?? 4));
+      const thresholdChars = thresholdTokens * 9;
+      const survivors = [];
+      for (const entry of ranked) {
+        const doc = this.docs[entry.docId];
+        if (!doc) continue;
+        const titleSpan = minWindowSpan(tokenize(doc.title || '', { limit: 400 }), gateTerms);
+        const descriptionSpan = titleSpan <= thresholdTokens
+          ? titleSpan
+          : minWindowSpan(tokenize(doc.description || '', { limit: 400 }), gateTerms);
+        if (titleSpan <= thresholdTokens || descriptionSpan <= thresholdTokens
+          || bodyMinCharSpan(doc.content || '', gateTerms) <= thresholdChars) {
+          survivors.push(entry);
+        }
+      }
+      if (survivors.length > 0) {
+        ranked = survivors;
+      } else if (isNameQuery || queryTerms.length <= 3) {
+        ranked = [];
       }
     }
 

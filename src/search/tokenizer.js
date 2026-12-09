@@ -14,7 +14,11 @@ function splitTechnicalParts(token) {
   // c++, c# and percents match only as a unit; dotted/version tokens also
   // contribute their parts so plain queries ('node', 'net') still find them.
   if (/[+#%]/.test(token)) return token.includes('.') && !/%$/.test(token) ? [...token.matchAll(new RegExp(WORD_RE.source, 'gu'))].map((m) => m[0]) : [];
-  return [...token.matchAll(new RegExp(WORD_RE.source, 'gu'))].map((m) => m[0]);
+  const parts = [...token.matchAll(new RegExp(WORD_RE.source, 'gu'))].map((m) => m[0]);
+  // 'asp.net' also contributes '.net', so a '.NET' query finds ASP.NET pages.
+  const dotSuffix = token.match(/\.([\p{L}][\p{L}\p{N}]*)$/u);
+  if (dotSuffix && parts.length > 1) parts.push(`.${dotSuffix[1]}`);
+  return parts;
 }
 
 export const STOPWORDS = new Set([
@@ -95,7 +99,7 @@ export function uniqueTerms(text, options) {
 export function parseQuery(raw) {
   const input = String(raw ?? '').slice(0, 300);
   const phrases = [];
-  const withoutQuotes = input.replace(/"([^"]{1,120})"/g, (_, phrase) => {
+  const withoutQuotes = input.replace(/["“]([^"”]{1,120})["”]/g, (_, phrase) => {
     const normalized = normalizeText(phrase).replace(/\s+/g, ' ').trim();
     if (normalized) phrases.push(normalized);
     return ' ';
