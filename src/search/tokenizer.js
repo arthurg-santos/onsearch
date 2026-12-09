@@ -244,3 +244,22 @@ export function makeSnippet(doc, terms, maxLength = 230) {
   if (end < source.length) snippet = `${snippet}…`;
   return snippet;
 }
+
+function truncateAtWord(text, maxLength) {
+  if (text.length <= maxLength) return text;
+  const trimmed = text.slice(0, maxLength);
+  const lastSpace = trimmed.lastIndexOf(' ');
+  return `${trimmed.slice(0, lastSpace > 80 ? lastSpace : maxLength).trimEnd()}…`;
+}
+
+// Display summary for a search result: the stored description verbatim
+// (word-boundary truncated only when very long). Content is never mined
+// for a mid-text anchor snippet; it is only a controlled fallback —
+// its head, truncated — when description is empty.
+export function resultSummary(doc, maxLength = 230) {
+  const description = collapseWhitespace(doc?.description || '');
+  if (description) return truncateAtWord(description, maxLength);
+  const content = collapseWhitespace(doc?.content || '');
+  if (!content) return '';
+  return truncateAtWord(content, maxLength);
+}

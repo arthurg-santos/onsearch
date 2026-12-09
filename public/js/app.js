@@ -94,7 +94,7 @@ function renderSiteResults(data) {
     if (safeUrl) titleLink.href = safeUrl;
     titleLink.textContent = result.title || result.url;
 
-    node.querySelector('.site-snippet').textContent = result.snippet || result.description || '';
+    node.querySelector('.site-snippet').textContent = result.description || result.snippet || '';
 
     fragment.appendChild(node);
   });

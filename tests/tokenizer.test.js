@@ -10,7 +10,8 @@ import {
   extractKeywords,
   makeSnippet,
   collapseWhitespace,
-  synonymVariants
+  synonymVariants,
+  resultSummary
 } from '../src/search/tokenizer.js';
 
 test('normalizeText remove acentos e caixa', () => {
@@ -98,6 +99,29 @@ test('makeSnippet trunca conteúdo sem termo', () => {
   const snippet = makeSnippet({ content }, ['inexistente'], 50);
   assert.ok(snippet.length <= 51);
   assert.ok(snippet.endsWith('…'));
+});
+
+test('resultSummary usa description armazenada, nunca trecho do content', () => {
+  const doc = {
+    title: 'GOV.BR bate recorde com 300 milhões de documentos assinados em 2026',
+    description: 'O GOV.BR bateu recorde de documentos assinados em 2026, com 300 milhões de assinaturas digitais.',
+    content: `Menu Início Notícias Serviços Acessibilidade ${'navegação genérica '.repeat(30)}trecho qualquer no meio ${'texto '.repeat(30)}`
+  };
+  const summary = resultSummary(doc);
+  assert.equal(summary, doc.description);
+  assert.ok(!summary.includes('trecho qualquer'));
+  assert.ok(!summary.includes('Menu'));
+});
+
+test('resultSummary com description vazia usa só o início controlado do content', () => {
+  const content = `Começo do texto ${'palavra '.repeat(100)}trecho final distante`;
+  const summary = resultSummary({ description: '', content });
+  assert.ok(summary.startsWith('Começo do texto'));
+  assert.ok(summary.endsWith('…'));
+  assert.ok(summary.length <= 231);
+  assert.ok(!summary.includes('trecho final distante'));
+  assert.equal(resultSummary({ description: '', content: '' }), '');
+  assert.equal(resultSummary({}), '');
 });
 
 test('collapseWhitespace normaliza espaços', () => {

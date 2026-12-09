@@ -1,5 +1,5 @@
 import { InvertedIndex, unpackField } from './inverted-index.js';
-import { parseQuery, tokenize, termFrequency, makeSnippet, normalizeText, STOPWORDS, synonymVariants } from './tokenizer.js';
+import { parseQuery, tokenize, termFrequency, resultSummary, normalizeText, STOPWORDS, synonymVariants } from './tokenizer.js';
 import {
   idf,
   normalizedTermWeight,
@@ -596,7 +596,7 @@ export class SearchEngine {
       return {
         title: doc.title || doc.url,
         description: doc.description || '',
-        snippet: makeSnippet(doc, queryTerms),
+        snippet: resultSummary(doc),
         url: doc.url,
         domain: doc.domain,
         language: doc.language || null,

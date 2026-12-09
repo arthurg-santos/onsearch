@@ -726,6 +726,33 @@ test('imagem: evidência só na página não é descartada sem alternativa diret
   assert.equal(result.results[0].imageUrl, 'https://a.test/retrato.jpg');
 });
 
+test('resultado exibe description armazenada, não trecho ancorado do content', () => {
+  const docs = [
+    doc({
+      title: 'GOV.BR bate recorde de documentos assinados',
+      description: 'Resumo oficial armazenado no índice sobre o recorde de documentos assinados.',
+      content: `Menu navegação ${'item de menu '.repeat(20)} O recorde de documentos assinados foi anunciado hoje. ${'rodapé '.repeat(30)}`,
+      url: 'https://a.test/govbr', contentHash: 'govbr'
+    }),
+    doc({
+      title: 'Sem descrição cadastrada',
+      description: '',
+      content: `Início controlado do conteúdo ${'palavra neutra '.repeat(25)}marcação distante no fim`,
+      url: 'https://a.test/sem-desc', contentHash: 'semdesc'
+    })
+  ];
+  const engine = makeEngine(docs);
+  const first = engine.search('documentos assinados');
+  assert.equal(first.results[0].url, 'https://a.test/govbr');
+  assert.equal(first.results[0].snippet, 'Resumo oficial armazenado no índice sobre o recorde de documentos assinados.');
+  assert.equal(first.results[0].description, first.results[0].snippet);
+
+  const second = engine.search('controlado');
+  assert.equal(second.results[0].url, 'https://a.test/sem-desc');
+  assert.ok(second.results[0].snippet.startsWith('Início controlado do conteúdo'));
+  assert.ok(!second.results[0].snippet.includes('marcação distante'));
+});
+
 test('estado de imagens pode ser salvo e recarregado', () => {
   const images = [{
     imageUrl: 'https://a.test/foo.jpg',
