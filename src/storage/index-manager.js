@@ -96,6 +96,7 @@ export class IndexManager {
     this.siteByOriginalUrl = new Map();
     this.imageByKey = new Map();
     this.pageImages = new Map();
+    this.pageInfoByUrl = new Map();
     this.search = null;
     this.imageSearch = null;
     this.dirty = false;
@@ -144,12 +145,13 @@ export class IndexManager {
     this.#loadSites(siteResult.value);
     this.#loadImages(imageResult.value);
     const replayed = await this.#replayJournal();
+    this.#buildPageInfoMap();
 
     const auxLoaded = await this.#loadAuxiliaryIndex();
     if (!auxLoaded) {
       this.search = new SearchEngine(this.config.search, this.docs);
       this.search.buildFromDocs();
-      this.imageSearch = new ImageEngine(this.config.search, this.images);
+      this.imageSearch = this.#newImageEngine(this.images);
       this.imageSearch.buildFromImages();
     }
 
@@ -270,6 +272,23 @@ export class IndexManager {
       .filter(Boolean);
   }
 
+  // In-memory page title/description/content per page URL, derived from
+  // sites.json at load time to enrich image relevance. Never persisted
+  // into image records or images.json.
+  #buildPageInfoMap() {
+    this.pageInfoByUrl = new Map();
+    for (const doc of this.docs) {
+      if (!doc) continue;
+      const info = { title: doc.title || '', description: doc.description || '', content: doc.content || '' };
+      if (doc.url) this.pageInfoByUrl.set(doc.url, info);
+      if (doc.originalUrl && doc.originalUrl !== doc.url) this.pageInfoByUrl.set(doc.originalUrl, info);
+    }
+  }
+
+  #newImageEngine(images) {
+    return new ImageEngine(this.config.search, images, { pageInfoByUrl: this.pageInfoByUrl });
+  }
+
   #applySite(record) {
     const byUrl = this.siteByUrl.get(record.url);
     const byOriginal = this.siteByOriginalUrl.get(record.originalUrl);
@@ -307,6 +326,11 @@ export class IndexManager {
   }
 
   #applySiteAndImages(site, images) {
+    this.imageSearch?.setPageInfo([site.url, site.originalUrl], {
+      title: site.title || '',
+      description: site.description || '',
+      content: site.content || ''
+    });
     const previous = this.#applySite(site);
     if (previous && previous.originalUrl !== site.originalUrl) {
       this.#replacePageImages(previous.originalUrl, []);
@@ -355,6 +379,7 @@ export class IndexManager {
     this.docs[id] = null;
     if (this.siteByUrl.get(doc.url) === id) this.siteByUrl.delete(doc.url);
     if (this.siteByOriginalUrl.get(doc.originalUrl) === id) this.siteByOriginalUrl.delete(doc.originalUrl);
+    this.imageSearch?.setPageInfo([doc.url, doc.originalUrl], null);
     this.search?.removeDocument(id);
     if (removeImages) this.#replacePageImages(doc.originalUrl, []);
     this.generation += 1;
@@ -383,7 +408,7 @@ export class IndexManager {
       if (payload.fingerprint !== this.#fingerprint()) return false;
       const search = new SearchEngine(this.config.search, this.docs);
       search.loadState(payload.search);
-      const imageSearch = new ImageEngine(this.config.search, this.images);
+      const imageSearch = this.#newImageEngine(this.images);
       imageSearch.loadState(payload.images);
       this.search = search;
       this.imageSearch = imageSearch;
@@ -413,7 +438,7 @@ export class IndexManager {
       const images = this.images.filter(Boolean);
       const search = new SearchEngine(this.config.search, docs);
       search.buildFromDocs();
-      const imageSearch = new ImageEngine(this.config.search, images);
+      const imageSearch = this.#newImageEngine(images);
       imageSearch.buildFromImages();
       const payload = {
         format: AUX_FORMAT,
@@ -566,7 +591,7 @@ export class IndexManager {
   async rebuildAuxiliaryIndex() {
     this.search = new SearchEngine(this.config.search, this.docs);
     this.search.buildFromDocs();
-    this.imageSearch = new ImageEngine(this.config.search, this.images);
+    this.imageSearch = this.#newImageEngine(this.images);
     this.imageSearch.buildFromImages();
     await this.#saveAuxiliaryIndex();
     return this.getStats();

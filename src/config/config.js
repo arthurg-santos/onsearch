@@ -143,7 +143,19 @@ export const DEFAULTS = {
       phraseBoosts: { title: 4, description: 2, body: 0.5 },
       nameProximityWindow: 10,
       proximityGateBase: 12,
-      proximityGatePerTerm: 4
+      proximityGatePerTerm: 4,
+      images: {
+        fullCoverageBonus: 1.5,
+        noAltPenalty: 0.55,
+        shortAltPenalty: 0.75,
+        genericPenalty: 0.45,
+        tinyPenalty: 0.7,
+        orderedBonus: 0.8,
+        nameProximityWindow: 10,
+        proximityGateBase: 12,
+        proximityGatePerTerm: 4,
+        proximityBoosts: { alt: 2.2, title: 1.8, description: 1, context: 0.8, page: 0.7, image: 0.6 }
+      }
     }
   },
   crawler: {

@@ -406,6 +406,203 @@ test('consulta .NET encontra página de ASP.NET', () => {
   assert.deepEqual(engine.search('.NET').results.map((item) => item.url), ['https://a.test/aspnet']);
 });
 
+test('imagem: nome próprio exige todos os termos próximos, não só um sobrenome', () => {
+  const images = [
+    {
+      imageUrl: 'https://memoria.test/fotos/retrato-imperador.jpg',
+      pageUrl: 'https://memoria.test/brasil/imperio',
+      alt: 'Dom Pedro II em retrato oficial',
+      pageTitle: 'Retrato de Dom Pedro II',
+      domain: 'memoria.test',
+      indexedAt: now
+    },
+    {
+      imageUrl: 'https://memoria.test/fotos/pedro-evento.jpg',
+      pageUrl: 'https://memoria.test/eventos',
+      alt: 'Pedro em evento escolar',
+      domain: 'memoria.test',
+      indexedAt: now
+    },
+    {
+      imageUrl: 'https://memoria.test/fotos/pedro-primeiro.jpg',
+      pageUrl: 'https://memoria.test/brasil/reino',
+      alt: 'Dom Pedro I',
+      domain: 'memoria.test',
+      indexedAt: now
+    }
+  ];
+  const engine = new ImageEngine(config.search, images);
+  engine.buildFromImages();
+  const result = engine.search('Dom Pedro II');
+  assert.equal(result.results[0].imageUrl, 'https://memoria.test/fotos/retrato-imperador.jpg');
+  assert.ok(!result.results.some((item) => item.imageUrl.includes('pedro-evento')));
+});
+
+test('imagem: título da página de origem sustenta relevância com alt genérico', () => {
+  const images = [
+    {
+      imageUrl: 'https://arquivo.test/img1.jpg',
+      pageUrl: 'https://arquivo.test/acervo/imperio',
+      alt: 'retrato antigo',
+      pageTitle: 'Dom Pedro II, imperador do Brasil',
+      domain: 'arquivo.test',
+      indexedAt: now
+    },
+    {
+      imageUrl: 'https://arquivo.test/img2.jpg',
+      pageUrl: 'https://arquivo.test/acervo/visita',
+      alt: 'imperador em museu',
+      pageTitle: 'Visita escolar guiada',
+      domain: 'arquivo.test',
+      indexedAt: now
+    }
+  ];
+  const engine = new ImageEngine(config.search, images);
+  engine.buildFromImages();
+  const result = engine.search('Dom Pedro II');
+  assert.equal(result.total, 1);
+  assert.equal(result.results[0].imageUrl, 'https://arquivo.test/img1.jpg');
+});
+
+test('imagem: contexto da página aproxima termos que o alt não tem', () => {
+  const images = [
+    {
+      imageUrl: 'https://museu.test/quadro.jpg',
+      pageUrl: 'https://museu.test/colecao',
+      alt: 'quadro em moldura dourada',
+      pageContext: 'A obra retrata Dom Pedro II aos sessenta anos, em trajes de gala, cercado pela corte.',
+      domain: 'museu.test',
+      indexedAt: now
+    },
+    {
+      imageUrl: 'https://museu.test/paisagem.jpg',
+      pageUrl: 'https://museu.test/paisagens',
+      alt: 'paisagem com montanhas',
+      pageContext: 'Montanhas e vales em uma paisagem serena ao entardecer.',
+      domain: 'museu.test',
+      indexedAt: now
+    }
+  ];
+  const engine = new ImageEngine(config.search, images);
+  engine.buildFromImages();
+  const result = engine.search('Dom Pedro II');
+  assert.deepEqual(result.results.map((item) => item.imageUrl), ['https://museu.test/quadro.jpg']);
+});
+
+test('imagem: proximidade e ordem no alt desempatam consulta multi-termo', () => {
+  const images = [
+    {
+      imageUrl: 'https://a.test/gato-preto.jpg',
+      pageUrl: 'https://a.test/fotos/1',
+      alt: 'gato preto dormindo no sofá',
+      domain: 'a.test',
+      indexedAt: now
+    },
+    {
+      imageUrl: 'https://a.test/gato-pelucia.jpg',
+      pageUrl: 'https://a.test/fotos/2',
+      alt: 'gato de pelúcia com pelo preto e branco e manchas',
+      domain: 'a.test',
+      indexedAt: now
+    }
+  ];
+  const engine = new ImageEngine(config.search, images);
+  engine.buildFromImages();
+  const result = engine.search('gato preto');
+  assert.equal(result.results[0].imageUrl, 'https://a.test/gato-preto.jpg');
+});
+
+test('imagem: logo genérico é penalizado mesmo com termos no alt', () => {
+  const images = [
+    {
+      imageUrl: 'https://a.test/logo-gato-preto.png',
+      pageUrl: 'https://a.test/marca',
+      alt: 'gato preto logo gato preto marca registrada',
+      domain: 'a.test',
+      indexedAt: now
+    },
+    {
+      imageUrl: 'https://a.test/foto-gato-preto.jpg',
+      pageUrl: 'https://a.test/fotos/gato',
+      alt: 'gato preto na janela',
+      domain: 'a.test',
+      indexedAt: now
+    }
+  ];
+  const engine = new ImageEngine(config.search, images);
+  engine.buildFromImages();
+  const result = engine.search('gato preto');
+  assert.equal(result.results[0].imageUrl, 'https://a.test/foto-gato-preto.jpg');
+});
+
+test('imagem: miniatura minúscula é penalizada em relação à foto normal', () => {
+  const images = [
+    {
+      imageUrl: 'https://a.test/foto.jpg?w=40&h=40',
+      pageUrl: 'https://a.test/pagina-thumb',
+      alt: 'cachorro na praia',
+      domain: 'a.test',
+      indexedAt: now
+    },
+    {
+      imageUrl: 'https://b.test/foto.jpg',
+      pageUrl: 'https://b.test/pagina-grande',
+      alt: 'cachorro na praia',
+      domain: 'b.test',
+      indexedAt: now
+    }
+  ];
+  const engine = new ImageEngine(config.search, images);
+  engine.buildFromImages();
+  const result = engine.search('cachorro praia');
+  assert.equal(result.results[0].imageUrl, 'https://b.test/foto.jpg');
+});
+
+test('imagem: variações da mesma foto em tamanhos diferentes deduplicam', () => {
+  const images = [
+    {
+      imageUrl: 'https://a.test/fotos/gato.jpg?w=240',
+      pageUrl: 'https://a.test/pagina-1',
+      alt: 'gato preto',
+      domain: 'a.test',
+      indexedAt: now
+    },
+    {
+      imageUrl: 'https://a.test/fotos/gato.jpg?w=1024',
+      pageUrl: 'https://a.test/pagina-2',
+      alt: 'gato preto',
+      domain: 'a.test',
+      indexedAt: now
+    }
+  ];
+  const engine = new ImageEngine(config.search, images);
+  engine.buildFromImages();
+  assert.equal(engine.search('gato preto').total, 1);
+});
+
+test('imagem: sem alt perde para imagem com alt equivalente', () => {
+  const images = [
+    {
+      imageUrl: 'https://a.test/gato-preto.jpg',
+      pageUrl: 'https://a.test/galeria/gato-preto',
+      alt: '',
+      domain: 'a.test',
+      indexedAt: now
+    },
+    {
+      imageUrl: 'https://b.test/foto.jpg',
+      pageUrl: 'https://b.test/galeria/foto-1',
+      alt: 'gato preto dormindo',
+      domain: 'b.test',
+      indexedAt: now
+    }
+  ];
+  const engine = new ImageEngine(config.search, images);
+  engine.buildFromImages();
+  const result = engine.search('gato preto');
+  assert.equal(result.results[0].imageUrl, 'https://b.test/foto.jpg');
+});
+
 test('estado de imagens pode ser salvo e recarregado', () => {
   const images = [{
     imageUrl: 'https://a.test/foo.jpg',
